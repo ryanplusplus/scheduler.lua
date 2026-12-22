@@ -250,6 +250,52 @@ describe('Scheduler', function()
     assert.is_true(destroyed_successfully)
   end)
 
+  it('should not resume a coroutine that is already queued', function()
+    local scheduler = Scheduler()
+    local runs = 0
+
+    local co = scheduler.spawn(function()
+      runs = runs + 1
+    end)
+    scheduler.resume(co)
+    scheduler.resume(co)
+
+    scheduler.yield()
+    assert.are.equal(1, runs)
+  end)
+
+  it('should not resume a sleeping coroutine twice', function()
+    local scheduler = Scheduler()
+    local runs = 0
+
+    local co = scheduler.spawn(function()
+      scheduler.sleep(10)
+      runs = runs + 1
+    end)
+
+    scheduler.yield() -- let the coroutine fall asleep
+    scheduler.resume(co)
+    scheduler.resume(co)
+    scheduler.sleep(11)
+
+    assert.are.equal(1, runs)
+  end)
+
+  it('should ignore resuming a dead coroutine', function()
+    local scheduler = Scheduler()
+    local runs = 0
+
+    local co = scheduler.spawn(function()
+      runs = runs + 1
+    end)
+    scheduler.yield()
+    assert.are.equal(1, runs)
+
+    scheduler.resume(co)
+    scheduler.yield()
+    assert.are.equal(1, runs)
+  end)
+
   it('should allow a sleeping coroutine to be destroyed', function()
     local scheduler = Scheduler()
     local destroyed_successfully = true

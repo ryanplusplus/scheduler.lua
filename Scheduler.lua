@@ -133,22 +133,34 @@ local function Scheduler()
     return co
   end
 
+  -- True if a resume() entry for co is already waiting. Entries from
+  -- resume() carry args; entries from spawn()/yield() (and sleeping
+  -- coroutines promoted on wakeup) do not. The latter must not block
+  -- a resume(): the task may not have reached its pause() yet, and the
+  -- resume entry is what delivers the pause() arguments.
+  local function has_resume_entry(co)
+    for _, task in ipairs(tasks.ready) do
+      if task.co == co and task.args ~= nil then
+        return true
+      end
+    end
+    return false
+  end
+
+  local function remove_all(queue, co)
+    for i = #queue, 1, -1 do
+      if queue[i].co == co then
+        table.remove(queue, i)
+      end
+    end
+  end
+
   ---Removes a coroutine from the scheduler. It is removed from the ready
   ---queue and will not resume if sleeping.
   ---@param co thread
   local function destroy(co)
-    for i, task in ipairs(tasks.ready) do
-      if task.co == co then
-        table.remove(tasks.ready, i)
-        return
-      end
-    end
-    for i, task in ipairs(tasks.sleeping) do
-      if task.co == co then
-        table.remove(tasks.sleeping, i)
-        return
-      end
-    end
+    remove_all(tasks.ready, co)
+    remove_all(tasks.sleeping, co)
   end
 
   ---Pauses the current coroutine and allows other coroutines to run. The
@@ -186,7 +198,13 @@ local function Scheduler()
   ---@param co thread
   ---@vararg any
   local function resume(co, ...)
-    table.insert(tasks.ready, { co = co, args = { ... } })
+    -- Don't enqueue a second resume entry for a coroutine that
+    -- already has one waiting: it would resume twice (or deliver
+    -- stale arguments). Dead coroutines can never run again, so
+    -- ignore them as well.
+    if coroutine.status(co) ~= 'dead' and not has_resume_entry(co) then
+      table.insert(tasks.ready, { co = co, args = { ... } })
+    end
   end
 
   return {
