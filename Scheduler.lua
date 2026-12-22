@@ -1,13 +1,19 @@
 local ffi = require 'cffi'
 
 ffi.cdef [[
-  typedef struct timeval {
+  typedef struct timespec {
     long tv_sec;
-    long tv_usec;
-  } timeval;
-  int gettimeofday(struct timeval* t, void* tzp);
+    long tv_nsec;
+  } timespec;
+  int clock_gettime(int clk_id, struct timespec* tp);
   int usleep(unsigned int usec);
 ]]
+
+-- CLOCK_MONOTONIC is 1 on Linux and 6 on macOS. A monotonic clock
+-- never jumps backwards/forwards with NTP or manual clock changes,
+-- unlike gettimeofday, so wakeup ordering and sleep durations stay
+-- correct.
+local CLOCK_MONOTONIC = ffi.os == 'OSX' and 6 or 1
 
 ---Creates a new coroutine scheduler.
 local function Scheduler()
@@ -29,13 +35,23 @@ local function Scheduler()
   local kernel_caller = nil
 
   local function current_msec()
-    local t = ffi.new('timeval')
-    ffi.C.gettimeofday(t, nil)
-    return t.tv_sec * 1000 + t.tv_usec / 1000
+    local t = ffi.new('timespec')
+    assert(ffi.C.clock_gettime(CLOCK_MONOTONIC, t) == 0, 'clock_gettime failed')
+    return t.tv_sec * 1000 + t.tv_nsec / 1e6
   end
 
+  -- usleep takes an unsigned int, so a single call wraps around after
+  -- ~71 minutes and a negative value becomes a huge unsigned one
+  -- (hanging the scheduler). Clamp to >= 0 and sleep in chunks of at
+  -- most 1 second; the kernel loop re-checks the wakeup time after
+  -- each chunk, so early returns (e.g. signals) are also handled.
   local function sleep_msec(msec)
-    ffi.C.usleep(msec * 1000)
+    local remaining = math.floor(math.max(msec, 0) * 1000)
+    while remaining > 0 do
+      local chunk = math.min(remaining, 1000000)
+      ffi.C.usleep(chunk)
+      remaining = remaining - chunk
+    end
   end
 
   local function resume_task(co, ...)
@@ -63,7 +79,7 @@ local function Scheduler()
       end
 
       if #tasks.sleeping == 0 and #tasks.ready == 1
-          and tasks.ready[1].co == kernel_caller then
+        and tasks.ready[1].co == kernel_caller then
         -- Only the coroutine that resumed the kernel is left ready
         -- (e.g. it called yield() and re-queued itself). Return to it
         -- instead of resuming it, so a pending task error can be

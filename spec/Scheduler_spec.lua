@@ -155,6 +155,35 @@ describe('Scheduler', function()
       end)
   end)
 
+  it('should allow sleeping for zero or negative milliseconds', function()
+    local scheduler = Scheduler()
+
+    scheduler.spawn(function()
+      scheduler.sleep(0)
+      scheduler.sleep(-10)
+      f1()
+    end)
+
+    f1.should_be_called()
+      .when(function()
+        scheduler.sleep(10)
+      end)
+  end)
+
+  it('should sleep for more than one second', function()
+    local scheduler = Scheduler()
+
+    scheduler.spawn(function()
+      scheduler.sleep(1500)
+      f1()
+    end)
+
+    f1.should_be_called()
+      .when(function()
+        scheduler.sleep(1600)
+      end)
+  end)
+
   it('should resume sleeping coroutines in the order that they wake', function()
     local scheduler = Scheduler()
 
