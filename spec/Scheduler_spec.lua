@@ -345,6 +345,60 @@ describe('Scheduler', function()
     assert.are.equal(1, runs)
   end)
 
+  it('should allow a paused coroutine to be destroyed', function()
+    local scheduler = Scheduler()
+    local destroyed_successfully = true
+
+    local co = scheduler.spawn(function()
+      scheduler.pause()
+      destroyed_successfully = false
+    end)
+
+    scheduler.yield() -- let the coroutine reach pause()
+    scheduler.destroy(co)
+    scheduler.resume(co)
+    scheduler.yield()
+    assert.is_true(destroyed_successfully)
+  end)
+
+  it('should not resume a paused coroutine twice', function()
+    local scheduler = Scheduler()
+    local runs = 0
+
+    local co = scheduler.spawn(function()
+      scheduler.pause()
+      runs = runs + 1
+    end)
+
+    scheduler.yield() -- let the coroutine reach pause()
+    scheduler.resume(co)
+    scheduler.resume(co)
+    scheduler.yield()
+    assert.are.equal(1, runs)
+  end)
+
+  it('should run a coroutine spawned after the scheduler has drained', function()
+    local scheduler = Scheduler()
+
+    scheduler.spawn(function()
+      f1()
+    end)
+    f1.should_be_called()
+      .when(function()
+        scheduler.yield()
+      end) -- scheduler goes idle here
+
+    scheduler.spawn(function()
+      scheduler.sleep(10)
+      f2()
+    end)
+
+    f2.should_be_called()
+      .when(function()
+        scheduler.sleep(20)
+      end)
+  end)
+
   it('should allow a sleeping coroutine to be destroyed', function()
     local scheduler = Scheduler()
     local destroyed_successfully = true

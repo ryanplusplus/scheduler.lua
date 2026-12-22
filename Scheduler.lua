@@ -34,6 +34,11 @@ local function Scheduler()
   -- detect "only the caller is left ready" (see kernel loop below).
   local kernel_caller = nil
 
+  -- Coroutines removed via destroy(). Paused coroutines are in neither
+  -- queue, so queue removal alone can't stop a later resume(); this
+  -- set lets destroy() suppress them too.
+  local destroyed = {}
+
   local function current_msec()
     local t = ffi.new('timespec')
     assert(ffi.C.clock_gettime(CLOCK_MONOTONIC, t) == 0, 'clock_gettime failed')
@@ -55,6 +60,10 @@ local function Scheduler()
   end
 
   local function resume_task(co, ...)
+    if destroyed[co] then
+      -- Stale entry enqueued before destroy() was called.
+      return
+    end
     local status = coroutine.status(co)
     if status == 'suspended' then
       local ok, err = coroutine.resume(co, ...)
@@ -183,6 +192,7 @@ local function Scheduler()
   ---queue and will not resume if sleeping.
   ---@param co thread
   local function destroy(co)
+    destroyed[co] = true
     remove_all(tasks.ready, co)
     remove_all(tasks.sleeping, co)
   end
@@ -228,7 +238,8 @@ local function Scheduler()
     -- already has one waiting: it would resume twice (or deliver
     -- stale arguments). Dead coroutines can never run again, so
     -- ignore them as well.
-    if coroutine.status(co) ~= 'dead' and not has_resume_entry(co) then
+    if not destroyed[co] and coroutine.status(co) ~= 'dead'
+        and not has_resume_entry(co) then
       table.insert(tasks.ready, { co = co, args = { ... } })
     end
   end
