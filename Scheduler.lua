@@ -53,7 +53,11 @@ local function Scheduler()
       elseif #tasks.sleeping > 0 then
         sleep_msec(tasks.sleeping[1].wakeup - current_msec)
       else
-        break
+        -- Idle: park the kernel instead of returning, so it stays
+        -- 'suspended' and resume_kernel() can restart it when work is
+        -- queued again (e.g. spawn() followed by yield()). Breaking
+        -- here would leave the kernel 'dead' and unusable.
+        coroutine.yield()
       end
     end
   end)

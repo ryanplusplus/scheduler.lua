@@ -175,6 +175,30 @@ describe('Scheduler', function()
       end)
   end)
 
+  it('should be reusable after going idle', function()
+    local scheduler = Scheduler()
+
+    scheduler.spawn(function()
+      f1()
+    end)
+
+    f1.should_be_called()
+      .when(function()
+        scheduler.yield()
+      end)
+
+    -- Kernel has now gone idle; spawning again and yielding must
+    -- still run the new coroutine instead of erroring.
+    scheduler.spawn(function()
+      f2()
+    end)
+
+    f2.should_be_called()
+      .when(function()
+        scheduler.yield()
+      end)
+  end)
+
   it('should allow a spawned coroutine to be destroyed', function()
     local scheduler = Scheduler()
     local destroyed_successfully = true
