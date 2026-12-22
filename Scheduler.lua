@@ -61,7 +61,6 @@ local function Scheduler()
 
   local function resume_task(co, ...)
     if destroyed[co] then
-      -- Stale entry enqueued before destroy() was called.
       return
     end
     local status = coroutine.status(co)
@@ -238,8 +237,7 @@ local function Scheduler()
     -- already has one waiting: it would resume twice (or deliver
     -- stale arguments). Dead coroutines can never run again, so
     -- ignore them as well.
-    if not destroyed[co] and coroutine.status(co) ~= 'dead'
-        and not has_resume_entry(co) then
+    if not destroyed[co] and coroutine.status(co) ~= 'dead' and not has_resume_entry(co) then
       table.insert(tasks.ready, { co = co, args = { ... } })
     end
   end
