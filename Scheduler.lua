@@ -16,6 +16,18 @@ local function Scheduler()
     sleeping = {}
   }
 
+  -- First error raised by a scheduled task, delivered to the coroutine
+  -- that resumed the kernel once the kernel next goes idle. Storing it
+  -- (rather than re-raising in the kernel) keeps other tasks running
+  -- and leaves the kernel alive for reuse.
+  local pending_error = nil
+  -- Unique marker so error delivery is distinguishable from the
+  -- argument-less yield used when the kernel parks idle.
+  local error_marker = {}
+  -- Coroutine that resumed the kernel via resume_kernel(). Used to
+  -- detect "only the caller is left ready" (see kernel loop below).
+  local kernel_caller = nil
+
   local function current_msec()
     local t = ffi.new('timeval')
     ffi.C.gettimeofday(t, nil)
@@ -28,7 +40,10 @@ local function Scheduler()
 
   local function resume_task(co, ...)
     if coroutine.status(co) == 'suspended' then
-      coroutine.resume(co, ...)
+      local ok, err = coroutine.resume(co, ...)
+      if not ok and pending_error == nil then
+        pending_error = err
+      end
     elseif coroutine.status(co) == 'normal' then
       coroutine.yield(...)
     end
@@ -47,7 +62,22 @@ local function Scheduler()
         end
       end
 
-      if #tasks.ready > 0 then
+      if #tasks.sleeping == 0 and #tasks.ready == 1
+          and tasks.ready[1].co == kernel_caller then
+        -- Only the coroutine that resumed the kernel is left ready
+        -- (e.g. it called yield() and re-queued itself). Return to it
+        -- instead of resuming it, so a pending task error can be
+        -- delivered and the kernel can park idle. Its stale ready
+        -- entry is dropped; a subsequent yield() re-queues it.
+        table.remove(tasks.ready, 1)
+        if pending_error ~= nil then
+          local err = pending_error
+          pending_error = nil
+          coroutine.yield(error_marker, err)
+        else
+          coroutine.yield()
+        end
+      elseif #tasks.ready > 0 then
         local task = table.remove(tasks.ready, 1)
         resume_task(task.co, table.unpack(task.args or {}))
       elseif #tasks.sleeping > 0 then
@@ -57,14 +87,33 @@ local function Scheduler()
         -- 'suspended' and resume_kernel() can restart it when work is
         -- queued again (e.g. spawn() followed by yield()). Breaking
         -- here would leave the kernel 'dead' and unusable.
-        coroutine.yield()
+        if pending_error ~= nil then
+          local err = pending_error
+          pending_error = nil
+          coroutine.yield(error_marker, err)
+        else
+          coroutine.yield()
+        end
       end
     end
   end)
 
   local function resume_kernel()
     if coroutine.status(kernel) == 'suspended' then
-      return select(2, coroutine.resume(kernel))
+      kernel_caller = coroutine.running()
+      local ok, first, second = coroutine.resume(kernel)
+      kernel_caller = nil
+      if not ok then
+        -- Kernel itself errored; surface it instead of returning the
+        -- error message as if it were a pause() argument.
+        error(first, 0)
+      end
+      if first == error_marker then
+        -- A scheduled task errored; re-raise it in the caller that
+        -- resumed the kernel (e.g. yield()/sleep()/pause()).
+        error(second, 0)
+      end
+      return first, second
     else
       return coroutine.yield()
     end

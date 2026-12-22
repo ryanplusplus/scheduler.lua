@@ -199,6 +199,44 @@ describe('Scheduler', function()
       end)
   end)
 
+  it('should propagate errors from spawned coroutines', function()
+    local scheduler = Scheduler()
+
+    scheduler.spawn(function()
+      error('boom')
+    end)
+
+    assert.has_error(function()
+      scheduler.yield()
+    end, 'boom')
+  end)
+
+  it('should still run other tasks when a task errors', function()
+    local scheduler = Scheduler()
+    local ran = false
+
+    scheduler.spawn(function()
+      error('boom')
+    end)
+    scheduler.spawn(function()
+      ran = true
+    end)
+
+    assert.has_error(function()
+      scheduler.yield()
+    end, 'boom')
+    assert.is_true(ran)
+
+    -- Scheduler is still usable after the error.
+    scheduler.spawn(function()
+      f1()
+    end)
+    f1.should_be_called()
+      .when(function()
+        scheduler.yield()
+      end)
+  end)
+
   it('should allow a spawned coroutine to be destroyed', function()
     local scheduler = Scheduler()
     local destroyed_successfully = true
