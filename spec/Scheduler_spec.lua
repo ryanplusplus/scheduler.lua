@@ -184,6 +184,26 @@ describe('Scheduler', function()
       end)
   end)
 
+  it('should resume coroutines with equal wake times in FIFO order', function()
+    local scheduler = Scheduler()
+
+    scheduler.spawn(function()
+      scheduler.sleep(10)
+      f1()
+    end)
+
+    scheduler.spawn(function()
+      scheduler.sleep(10)
+      f2()
+    end)
+
+    f1.should_be_called()
+      .and_then(f2.should_be_called())
+      .when(function()
+        scheduler.sleep(20)
+      end)
+  end)
+
   it('should resume sleeping coroutines in the order that they wake', function()
     local scheduler = Scheduler()
 

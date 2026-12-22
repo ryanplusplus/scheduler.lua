@@ -55,13 +55,21 @@ local function Scheduler()
   end
 
   local function resume_task(co, ...)
-    if coroutine.status(co) == 'suspended' then
+    local status = coroutine.status(co)
+    if status == 'suspended' then
       local ok, err = coroutine.resume(co, ...)
       if not ok and pending_error == nil then
         pending_error = err
       end
-    elseif coroutine.status(co) == 'normal' then
+    elseif status == 'normal' then
+      -- co is an ancestor of the kernel (e.g. the main coroutine that
+      -- resumed the kernel via pause()). Resuming it directly would
+      -- error, so yield the kernel back to it with the arguments:
+      -- control returning to co is how it is "resumed".
       coroutine.yield(...)
+    else
+    -- 'dead' (stale entry for a finished task) or 'running' (the
+    -- kernel itself): nothing to do.
     end
   end
 
@@ -79,12 +87,16 @@ local function Scheduler()
       end
 
       if #tasks.sleeping == 0 and #tasks.ready == 1
-        and tasks.ready[1].co == kernel_caller then
+        and tasks.ready[1].co == kernel_caller
+        and tasks.ready[1].args == nil then
         -- Only the coroutine that resumed the kernel is left ready
-        -- (e.g. it called yield() and re-queued itself). Return to it
-        -- instead of resuming it, so a pending task error can be
-        -- delivered and the kernel can park idle. Its stale ready
-        -- entry is dropped; a subsequent yield() re-queues it.
+        -- (e.g. it called yield() and re-queued itself) and its entry
+        -- carries no resume() arguments. Return to it instead of
+        -- resuming it, so a pending task error can be delivered and
+        -- the kernel can park idle. Its stale ready entry is dropped;
+        -- a subsequent yield() re-queues it. An args-bearing entry
+        -- falls through to resume_task, whose 'normal' branch yields
+        -- the kernel back to the caller with those arguments.
         table.remove(tasks.ready, 1)
         if pending_error ~= nil then
           local err = pending_error
@@ -191,13 +203,15 @@ local function Scheduler()
   ---coroutines to run.
   ---@param msec number
   local function sleep(msec)
-    table.insert(tasks.sleeping, {
+    local task = {
       co = coroutine.running(),
       wakeup = current_msec() + msec
-    })
-    table.sort(tasks.sleeping, function(a, b)
-      return a.wakeup < b.wakeup
-    end)
+    }
+    local i = #tasks.sleeping
+    while i >= 1 and tasks.sleeping[i].wakeup > task.wakeup do
+      i = i - 1
+    end
+    table.insert(tasks.sleeping, i + 1, task)
     resume_kernel()
   end
 
