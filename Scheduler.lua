@@ -42,7 +42,9 @@ local function Scheduler()
   local function current_msec()
     local t = ffi.new('timespec')
     assert(ffi.C.clock_gettime(CLOCK_MONOTONIC, t) == 0, 'clock_gettime failed')
-    return t.tv_sec * 1000 + t.tv_nsec / 1e6
+    -- ffi.tonumber: on Lua 5.2 cffi returns 64-bit fields as boxed cdata,
+    -- which the builtin tonumber turns into nil.
+    return ffi.tonumber(t.tv_sec) * 1000 + ffi.tonumber(t.tv_nsec) / 1e6
   end
 
   -- usleep takes an unsigned int, so a single call wraps around after
