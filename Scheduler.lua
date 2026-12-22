@@ -77,13 +77,9 @@ local function Scheduler()
     while true do
       local current_msec = current_msec()
 
-      for _, task in ipairs(tasks.sleeping) do
-        if task.wakeup <= current_msec then
-          local co = table.remove(tasks.sleeping, 1).co
-          table.insert(tasks.ready, { co = co })
-        else
-          break
-        end
+      while #tasks.sleeping > 0 and tasks.sleeping[1].wakeup <= current_msec do
+        local co = table.remove(tasks.sleeping, 1).co
+        table.insert(tasks.ready, { co = co })
       end
 
       if #tasks.sleeping == 0 and #tasks.ready == 1
